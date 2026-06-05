@@ -1,20 +1,16 @@
-# 实验：上下文如何决定 AI 输出质量
+# 同一个 UART 回显，三个平台的 AI 反应完全不同
 
-## 实验设定
+## 起因
 
-- **任务**：在 MCU 上用 UART 中断实现回显（收到什么发回什么）
-- **目标**：展示同一个任务，不同平台对上下文的依赖程度完全不同
-- **核心论点**：平台越热门 → 训练数据越密 → 你对 AI 的上下文投入可以越少
+在 MSPM0G3507、STM32F103、ESP32 上干同一件事：配 UART 中断，收到啥发回啥。
 
-## 裸问对比：三个平台，同一个问题
+不给任何 SDK 资料，直接问 AI。看看三个平台的差距有多大。
 
-**输入**：
+## ESP32 — AI 很熟
 
-> "在 [平台] 上用 UART 中断实现回显功能。"
+**输入**：「在 ESP32 上用 UART 中断实现回显。」
 
-不给任何 SDK 资料，只看 AI 训练数据中的已有知识。
-
-### ESP32 — 🟢 高数据密度
+AI 给了这个：
 
 ```c
 #include "driver/uart.h"
@@ -29,7 +25,7 @@ void uart_event_task(void *pvParameters)
 {
     uart_event_t event;
     uint8_t *data = malloc(BUF_SIZE);
-    
+
     while (1) {
         if (xQueueReceive(uart_queue, &event, portMAX_DELAY)) {
             if (event.type == UART_DATA) {
@@ -49,19 +45,21 @@ void app_main(void)
         .stop_bits = UART_STOP_BITS_1,
         .flow_ctrl = UART_HW_FLOWCTRL_DISABLE
     };
-    
+
     uart_param_config(UART_PORT, &config);
     uart_set_pin(UART_PORT, TXD_PIN, RXD_PIN, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    uart_driver_install(UART_PORT, BUF_SIZE, 0, 20, &uart_queue, 0);
+    uart_driver_install(UART_PORT, BUF_SIZE * 2, BUF_SIZE * 2, 20, &uart_queue, 0);
     xTaskCreate(uart_event_task, "uart_task", 4096, NULL, 10, NULL);
 }
 ```
 
-**点评**：ESP-IDF 的 UART API (`uart_param_config`、`uart_read_bytes`、`uart_write_bytes`、`uart_driver_install`) 全对，FreeRTOS 任务结构也正确。AI 见过大量 ESP32 代码，裸问即可产出**可直接编译的代码**。
+ESP-IDF 的 API 一个都没错：`uart_param_config`、`uart_read_bytes`、`uart_write_bytes`、`uart_driver_install`。FreeRTOS 任务也写对了。直接拷过去就能编译。
 
----
+ESP32 在 AI 训练数据里太常见了，这没什么好惊讶的。
 
-### STM32F103C8T6 — 🟡 中等数据密度
+## STM32F103 — 大部分对，但版本感觉得看运气
+
+**输入**：「在 STM32F103C8T6 上用 UART 中断实现回显。」
 
 ```c
 #include "stm32f1xx_hal.h"
@@ -82,7 +80,7 @@ int main(void)
     HAL_Init();
     __HAL_RCC_USART1_CLK_ENABLE();
     __HAL_RCC_GPIOA_CLK_ENABLE();
-    
+
     huart1.Instance = USART1;
     huart1.Init.BaudRate = 115200;
     huart1.Init.WordLength = UART_WORDLENGTH_8B;
@@ -90,18 +88,23 @@ int main(void)
     huart1.Init.Parity = UART_PARITY_NONE;
     huart1.Init.Mode = UART_MODE_TX_RX;
     HAL_UART_Init(&huart1);
-    
+
     HAL_UART_Receive_IT(&huart1, &data, 1);
-    
+
     while (1);
 }
 ```
 
-**点评**：HAL 库的整体结构是对的——`HAL_UART_Init()`、`HAL_UART_Receive_IT()`、`HAL_UART_Transmit()` 都是真实 API。但**需要警惕版本幻觉**：F1 系列的标准 HAL 库在较新版本中可能已经调整了某些参数结构体。裸问能写出**看起来对的代码**，实际编译时可能需要微调头文件路径或宏定义。
+结构看起来都对——HAL 那套流程它走对了。但有两个坑：
 
----
+1. `HAL_UART_Transmit` 是阻塞的，在回调里调用没问题，但如果你项目中用的 HAL 版本比较新，函数签名可能微调过
+2. GPIO 的 AF 配置没写（虽然初始化结构里配了 Mode，但 F1 的 HAL 初始化其实不管这个，得自己配）
 
-### MSPM0G3507 — 🔴 低数据密度
+AI 对 STM32 是"知道个大概"的状态。建议的做法：问的时候加一句 "HAL 版本是 1.8.x"，AI 输出会更准。
+
+## MSPM0G3507 — AI 基本在编
+
+**输入**：「在 MSPM0G3507 上用 UART 中断实现回显。」
 
 ```c
 #include "ti_msp_dl_config.h"
@@ -109,16 +112,15 @@ int main(void)
 int main(void)
 {
     SYSCFG_DL_init();
-    
-    // AI 编造的 API — 看起来像 TI 风格，但不存在
+
     DL_UART_setBaudRate(UART_0_INST, 115200);
     DL_UART_setDataBits(UART_0_INST, DL_UART_DATABITS_8);
     DL_UART_setParity(UART_0_INST, DL_UART_PARITY_NONE);
     DL_UART_enable(UART_0_INST);
     DL_UART_enableInterrupt(UART_0_INST, DL_UART_INTERRUPT_RX);
-    
+
     NVIC_EnableIRQ(UART_0_INST_INT_IRQN);
-    
+
     while (1) {
         __WFI();
     }
@@ -127,18 +129,21 @@ int main(void)
 void UART_0_INST_IRQHandler(void)
 {
     uint8_t data;
-    data = DL_UART_receiveData(UART_0_INST);    // ← 少了 _Main 后缀
-    DL_UART_transmitData(UART_0_INST, data);    // ← 少了 _Main 后缀
+    data = DL_UART_receiveData(UART_0_INST);
+    DL_UART_transmitData(UART_0_INST, data);
 }
 ```
 
-**点评**：AI 猜对了 `SYSCFG_DL_init()` 和中断函数名，但编造了大量不存在 API（`DL_UART_setBaudRate()`、`DL_UART_setDataBits()`）。MSPM0 的 UART 初始化是通过 **SysConfig 生成的配置结构体**完成，不对外开放逐行配置函数。`_Main` 后缀的缺失会让链接失败。裸问对此平台**不可用**。
+看起来唬人，但基本每个函数都是编的：
 
----
+- `DL_UART_setBaudRate()`、`DL_UART_setDataBits()` — 这两个就不存在。MSPM0 的 UART 初始化不走逐行调函数的路子，是用 SysConfig 生成配置结构体
+- `DL_UART_receiveData()` / `DL_UART_transmitData()` — 少了 `_Main` 后缀，编译就断
 
-## 带上下文后：MSPM0 的补救
+AI 知道 MSPM0 是 TI 的，知道 TI 有 DL_ 开头的 DriverLib，但没在训练数据里见过具体 API，于是从见过的其他 TI 芯片（MSP430、CC13xx）那里拼凑了一个看起来差不多的版本。这事在较新的芯片上很常见。
 
-给 AI 提供 SDK 头文件 API 签名和例程骨架后重新提问：
+## 补救办法：给 AI 看一段官方例程
+
+把 SDK 里的 `uart_echo_interrupts_standby.c` 给 AI 看，它立刻就知道这套 API 到底怎么用了：
 
 ```c
 #include "ti_msp_dl_config.h"
@@ -148,10 +153,10 @@ volatile uint8_t gEchoData = 0;
 int main(void)
 {
     SYSCFG_DL_init();
-    
+
     NVIC_ClearPendingIRQ(UART_0_INST_INT_IRQN);
     NVIC_EnableIRQ(UART_0_INST_INT_IRQN);
-    
+
     while (1) {
         __WFI();
     }
@@ -170,22 +175,16 @@ void UART_0_INST_IRQHandler(void)
 }
 ```
 
-**点评**：API 名全部正确，中断分发模式与官方例程一致。配上 SDK 上下文后，MSPM0 的 AI 输出质量从"不可用"提升到"直接编译"——和 ESP32 裸问的质量相当。
+这段直接拷过去就能编译。API 名（带了 `_Main`）、中断分发模式、哪里该开关中断——全对。
 
----
+## 所以规律是什么
 
-## 结论
+| 平台 | 裸问能不能用 | 用 AI 的时候要注意什么 |
+|------|------------|----------------------|
+| ESP32 | 能 | 几乎不用操心 |
+| STM32F103 | 大概能 | 补一句 HAL 版本号 |
+| MSPM0G3507 | 不能 | 给它看一段 SDK 例程再问 |
 
-| 平台 | 裸问质量 | 需要多少上下文才能用好？ |
-|------|---------|-----------------------|
-| **ESP32** | ✅ 直接可用 | 几乎不需要——AI 训练数据已经够了 |
-| **STM32F103** | ⚠️ 结构对，版本可能有偏差 | 指明 HAL 版本即可 |
-| **MSPM0G3507** | ❌ 编造 API | 需要提供 SDK 头文件 / 例程片段 |
+**核心就一句话**：AI 在嵌入式的表现，取决于它在训练数据里见过多少那个芯片的代码。ESP32 见过几百万行，MSPM0 可能一行都没见过。但这不是死局——给它看几行官方例程，冷门芯片也能写出能用的代码。
 
-**核心规律**：
-
-> AI 在嵌入式场景下的代码质量，取决于**平台的训练数据密度**。但这不是死局——通过提供正确的本地上下文（头文件、例程结构），即使是数据稀疏的平台，AI 输出也能达到数据密集平台裸问的水平。
-
-**学到了什么**：拿到一个 MCU 时，先问自己——"这芯片在 AI 训练数据里浓度够吗？" 浓度高 → 直接问。浓度低 → 准备好 SDK 上下文再问。这就是**嵌入式 AI 协作的第一条思维工具**。
-
-下一章（02-prompt）会深入：上下文具体怎么给？给头文件还是给例程？给到什么粒度效果最好？
+下一章聊具体怎么问（提示工程），核心思路是：**给例程，不要给头文件**。

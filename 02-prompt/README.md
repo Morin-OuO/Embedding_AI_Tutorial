@@ -1,9 +1,9 @@
-# 02 Prompt Engineering
+# 02 Prompt
 
-本章讨论一个核心问题：**怎么给 AI 提供嵌入式上下文，效果最好、消耗最低？**
+怎么问才能让 AI 写出对的嵌入式代码。核心三条：
 
-| 文件 | 概念 |
-|------|------|
-| `example-over-header.md` | 例程优先：为什么给代码例程比给头文件声明更高效 |
-| `atomic-tasks.md` | 原子化任务：一个 query 只做一件事，防止上下文爆炸 |
-| `checkpoint-resume.md` | 断点续传：AGENTS.md 作为任务间的状态接力 |
+| 文件 | 解决什么问题 |
+|------|------------|
+| `example-over-header.md` | 给 AI 看例程，比看头文件管用得多 |
+| `atomic-tasks.md` | 一个 query 只做一件事 |
+| `checkpoint-resume.md` | 做完的事怎么存下来，下次接着用 |
