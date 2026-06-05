@@ -1,0 +1,19 @@
+# OS
+Thumbs.db
+.DS_Store
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.swp
+
+# Build artifacts (if examples are added later)
+build/
+out/
+cmake-build-*/
+*.o
+*.elf
+*.hex
+*.bin
+*.map
